@@ -5,7 +5,6 @@ import socket
 import html
 import aiohttp
 import phonenumbers
-import subprocess
 from phonenumbers import geocoder
 from threading import Thread
 from flask import Flask
@@ -13,7 +12,6 @@ from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
-# --- Веб-сервер для UptimeRobot ---
 app = Flask('')
 
 @app.route('/')
@@ -27,7 +25,6 @@ def keep_alive():
     t = Thread(target=run)
     t.start()
 
-# --- Настройки бота ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -36,16 +33,14 @@ dp = Dispatcher()
 async def start(message: types.Message):
     text = (
         "🕵️‍♂️ <b>Добро пожаловать в OSINT-Бот!</b>\n\n"
-        "Я помогу найти информацию по IP, домену, номеру телефона или никнейму.\n\n"
+        "Я помогу найти информацию по IP, домену или номеру телефона.\n\n"
         "🔍 <b>Что я умею:</b>\n"
         "• Искать геолокацию по IP и домену\n"
-        "• Определять страну и оператора по номеру телефона\n"
-        "• Искать никнейм в социальных сетях\n\n"
+        "• Определять страну и оператора по номеру телефона\n\n"
         "📌 <b>Примеры запросов:</b>\n"
         "<code>8.8.8.8</code>\n"
         "<code>vk.com</code>\n"
-        "<code>+79991234567</code>\n"
-        "<code>@username</code>\n\n"
+        "<code>+79991234567</code>\n\n"
         "Просто отправь мне данные, и я всё сделаю!"
     )
     await message.answer(text, parse_mode="HTML")
@@ -80,39 +75,7 @@ async def handle_message(message: types.Message):
             await message.answer("❌ Не удалось распознать номер. Используй формат <code>+79991234567</code>.", parse_mode="HTML")
             return
 
-    # --- 2. Поиск по никнейму (через Sherlock) ---
-    if text.startswith('@') or (text.isalnum() and len(text) < 30 and '.' not in text and not text.isdigit()):
-        username = text.lstrip('@')
-        status_msg = await message.answer(f"⏳ <i>Ищу никнейм '{html.escape(username)}' в социальных сетях...</i>", parse_mode="HTML")
-        
-        try:
-            # Запускаем Sherlock через subprocess
-            process = await asyncio.create_subprocess_exec(
-                'sherlock', username, '--output', f'{username}.txt', '--print-found',
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            await process.communicate()
-            
-            # Читаем результат
-            try:
-                with open(f'{username}.txt', 'r', encoding='utf-8') as f:
-                    result = f.read()
-                if result.strip():
-                    await status_msg.delete()
-                    await message.answer(f"✅ <b>Найдено для '{html.escape(username)}':</b>\n\n<pre>{html.escape(result[:3000])}</pre>", parse_mode="HTML")
-                else:
-                    await status_msg.delete()
-                    await message.answer(f"🤷‍♂️ По никнейму '{html.escape(username)}' ничего не найдено.")
-            except FileNotFoundError:
-                await status_msg.delete()
-                await message.answer("⚠️ Ошибка: не удалось создать файл с результатами.")
-                
-        except Exception as e:
-            await status_msg.delete()
-            await message.answer(f"⚠️ <b>Ошибка при поиске по никнейму.</b>\nДетали: <code>{html.escape(str(e))}</code>", parse_mode="HTML")
-        return
-
-    # --- 3. Поиск по IP / домену (наш старый добрый код) ---
+    # --- 2. Поиск по IP / домену ---
     if text.startswith("http://"):
         text = text[7:]
     elif text.startswith("https://"):
@@ -133,7 +96,7 @@ async def handle_message(message: types.Message):
             target_ip = socket.gethostbyname(text)
             is_domain = True
         except socket.gaierror:
-            await message.answer("❌ Не похоже ни на IP, ни на домен, ни на телефон, ни на ник. Попробуй еще раз.", parse_mode="HTML")
+            await message.answer("❌ Не похоже ни на IP, ни на домен, ни на телефон. Попробуй еще раз.", parse_mode="HTML")
             return
 
     status_msg = await message.answer(f"⏳ <i>Сканирую {html.escape(text)}...</i>", parse_mode="HTML")
