@@ -4,12 +4,16 @@ import ipaddress
 import socket
 import html
 import aiohttp
+import phonenumbers
+import subprocess
+from phonenumbers import geocoder
 from threading import Thread
 from flask import Flask
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
+# --- Веб-сервер для UptimeRobot ---
 app = Flask('')
 
 @app.route('/')
@@ -23,6 +27,7 @@ def keep_alive():
     t = Thread(target=run)
     t.start()
 
+# --- Настройки бота ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -31,36 +36,88 @@ dp = Dispatcher()
 async def start(message: types.Message):
     text = (
         "🕵️‍♂️ <b>Добро пожаловать в OSINT-Бот!</b>\n\n"
-        "Я помогу найти информацию по IP-адресу или домену.\n\n"
+        "Я помогу найти информацию по IP, домену, номеру телефона или никнейму.\n\n"
         "🔍 <b>Что я умею:</b>\n"
-        "• Искать геолокацию и провайдера\n"
-        "• Определять IP по доменному имени\n"
-        "• Показывать точку на картах\n\n"
+        "• Искать геолокацию по IP и домену\n"
+        "• Определять страну и оператора по номеру телефона\n"
+        "• Искать никнейм в социальных сетях\n\n"
         "📌 <b>Примеры запросов:</b>\n"
         "<code>8.8.8.8</code>\n"
         "<code>vk.com</code>\n"
-        "<code>http://ya.ru</code>\n\n"
+        "<code>+79991234567</code>\n"
+        "<code>@username</code>\n\n"
         "Просто отправь мне данные, и я всё сделаю!"
     )
     await message.answer(text, parse_mode="HTML")
 
 @dp.message()
-async def handle_ip(message: types.Message):
+async def handle_message(message: types.Message):
     if not message.text:
-        await message.answer("⚠️ Пожалуйста, отправь текстовое сообщение с IP или доменом.")
+        await message.answer("⚠️ Пожалуйста, отправь текстовое сообщение.")
         return
 
     text = message.text.strip()
-    
-    if len(text) > 250:
-        await message.answer("❌ Слишком длинное сообщение. Похоже, это не IP и не домен.")
+
+    # --- 1. Поиск по номеру телефона ---
+    if text.startswith('+') and any(char.isdigit() for char in text):
+        try:
+            parsed_num = phonenumbers.parse(text, None)
+            if phonenumbers.is_valid_number(parsed_num):
+                country = geocoder.description_for_number(parsed_num, 'ru')
+                operator = phonenumbers.carrier.name_for_number(parsed_num, 'ru')
+                response = (
+                    f"┌ 📞 <b>Информация о номере</b>\n"
+                    f"├ Номер: <code>{html.escape(text)}</code>\n"
+                    f"├ 🌍 Страна: <b>{country or 'Неизвестно'}</b>\n"
+                    f"└ 📡 Оператор: {operator or 'Неизвестно'}"
+                )
+                await message.answer(response, parse_mode="HTML")
+                return
+            else:
+                await message.answer("❌ Некорректный номер телефона.")
+                return
+        except phonenumbers.NumberParseException:
+            await message.answer("❌ Не удалось распознать номер. Используй формат <code>+79991234567</code>.", parse_mode="HTML")
+            return
+
+    # --- 2. Поиск по никнейму (через Sherlock) ---
+    if text.startswith('@') or (text.isalnum() and len(text) < 30 and '.' not in text and not text.isdigit()):
+        username = text.lstrip('@')
+        status_msg = await message.answer(f"⏳ <i>Ищу никнейм '{html.escape(username)}' в социальных сетях...</i>", parse_mode="HTML")
+        
+        try:
+            # Запускаем Sherlock через subprocess
+            process = await asyncio.create_subprocess_exec(
+                'sherlock', username, '--output', f'{username}.txt', '--print-found',
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            )
+            await process.communicate()
+            
+            # Читаем результат
+            try:
+                with open(f'{username}.txt', 'r', encoding='utf-8') as f:
+                    result = f.read()
+                if result.strip():
+                    await status_msg.delete()
+                    await message.answer(f"✅ <b>Найдено для '{html.escape(username)}':</b>\n\n<pre>{html.escape(result[:3000])}</pre>", parse_mode="HTML")
+                else:
+                    await status_msg.delete()
+                    await message.answer(f"🤷‍♂️ По никнейму '{html.escape(username)}' ничего не найдено.")
+            except FileNotFoundError:
+                await status_msg.delete()
+                await message.answer("⚠️ Ошибка: не удалось создать файл с результатами.")
+                
+        except Exception as e:
+            await status_msg.delete()
+            await message.answer(f"⚠️ <b>Ошибка при поиске по никнейму.</b>\nДетали: <code>{html.escape(str(e))}</code>", parse_mode="HTML")
         return
 
+    # --- 3. Поиск по IP / домену (наш старый добрый код) ---
     if text.startswith("http://"):
         text = text[7:]
     elif text.startswith("https://"):
         text = text[8:]
-    text = text.split('/')[0] 
+    text = text.split('/')[0]
 
     target_ip = None
     is_domain = False
@@ -68,7 +125,7 @@ async def handle_ip(message: types.Message):
     try:
         ip_obj = ipaddress.ip_address(text)
         if ip_obj.is_private:
-            await message.answer("🔒 Это приватный (локальный) IP. Я могу искать только публичные адреса.")
+            await message.answer("🔒 Это приватный (локальный) IP.")
             return
         target_ip = text
     except ValueError:
@@ -76,7 +133,7 @@ async def handle_ip(message: types.Message):
             target_ip = socket.gethostbyname(text)
             is_domain = True
         except socket.gaierror:
-            await message.answer("❌ Это не похоже ни на IP, ни на домен. Попробуй формат: <code>8.8.8.8</code> или <code>vk.com</code>", parse_mode="HTML")
+            await message.answer("❌ Не похоже ни на IP, ни на домен, ни на телефон, ни на ник. Попробуй еще раз.", parse_mode="HTML")
             return
 
     status_msg = await message.answer(f"⏳ <i>Сканирую {html.escape(text)}...</i>", parse_mode="HTML")
