@@ -169,3 +169,33 @@ async def main():
 if __name__ == "__main__":
     keep_alive()
     asyncio.run(main())
+if clean_phone.startswith('+') and len(clean_phone) >= 10:
+    try:
+        # Пытаемся распарсить номер
+        parsed_num = phonenumbers.parse(clean_phone, None)
+        
+        # Получаем страну
+        country = geocoder.description_for_number(parsed_num, 'ru')
+        
+        # Получаем оператора с защитой от ошибок (часто ломается на РФ номерах)
+        try:
+            operator = phonenumbers.carrier.name_for_number(parsed_num, 'ru')
+        except Exception:
+            operator = "Неизвестно (нет в базе)"
+
+        response = (
+            f"┌ 📞 <b>Информация о номере</b>\n"
+            f"├ Номер: <code>{html.escape(text)}</code>\n"
+            f"├ 🌍 Страна: <b>{country or 'Неизвестно'}</b>\n"
+            f"└ 📡 Оператор: {operator}"
+        )
+        await message.answer(response, parse_mode="HTML")
+        return
+        
+    except phonenumbers.NumberParseException:
+        await message.answer("❌ Не удалось распознать номер. Используй формат <code>+79991234567</code>.", parse_mode="HTML")
+        return
+    except Exception as e:
+        # Если что-то пошло не так с библиотекой, бот все равно ответит
+        await message.answer(f"⚠️ Ошибка при обработке номера. Попробуй другой формат.", parse_mode="HTML")
+        return
