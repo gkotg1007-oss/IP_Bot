@@ -1,3 +1,137 @@
-aiogram
-flask
-aiohttp
+import asyncio
+import os
+import ipaddress
+import socket
+import html
+import aiohttp
+from threading import Thread
+from flask import Flask
+from aiogram import Bot, Dispatcher, types
+from aiogram.filters import Command
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+app = Flask('')
+
+@app.route('/')
+def home():
+    return "Бот работает 24/7!"
+
+def run():
+    app.run(host='0.0.0.0', port=8080)
+
+def keep_alive():
+    t = Thread(target=run)
+    t.start()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+bot = Bot(token=BOT_TOKEN)
+dp = Dispatcher()
+
+@dp.message(Command("start"))
+async def start(message: types.Message):
+    text = (
+        "🕵️‍♂️ <b>Добро пожаловать в OSINT-Бот!</b>\n\n"
+        "Я помогу найти информацию по IP-адресу или домену.\n\n"
+        "🔍 <b>Что я умею:</b>\n"
+        "• Искать геолокацию и провайдера\n"
+        "• Определять IP по доменному имени\n"
+        "• Показывать точку на картах\n\n"
+        "📌 <b>Примеры запросов:</b>\n"
+        "<code>8.8.8.8</code>\n"
+        "<code>vk.com</code>\n"
+        "<code>http://ya.ru</code>\n\n"
+        "Просто отправь мне данные, и я всё сделаю!"
+    )
+    await message.answer(text, parse_mode="HTML")
+
+@dp.message()
+async def handle_ip(message: types.Message):
+    if not message.text:
+        await message.answer("⚠️ Пожалуйста, отправь текстовое сообщение с IP или доменом.")
+        return
+
+    text = message.text.strip()
+    
+    if len(text) > 250:
+        await message.answer("❌ Слишком длинное сообщение. Похоже, это не IP и не домен.")
+        return
+
+    if text.startswith("http://"):
+        text = text[7:]
+    elif text.startswith("https://"):
+        text = text[8:]
+    text = text.split('/')[0] 
+
+    target_ip = None
+    is_domain = False
+
+    try:
+        ip_obj = ipaddress.ip_address(text)
+        if ip_obj.is_private:
+            await message.answer("🔒 Это приватный (локальный) IP. Я могу искать только публичные адреса.")
+            return
+        target_ip = text
+    except ValueError:
+        try:
+            target_ip = socket.gethostbyname(text)
+            is_domain = True
+        except socket.gaierror:
+            await message.answer("❌ Это не похоже ни на IP, ни на домен. Попробуй формат: <code>8.8.8.8</code> или <code>vk.com</code>", parse_mode="HTML")
+            return
+
+    status_msg = await message.answer(f"⏳ <i>Сканирую {html.escape(text)}...</i>", parse_mode="HTML")
+    
+    try:
+        url = f"https://ipwho.is/{target_ip}"
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url) as response:
+                data = await response.json()
+
+        if not data.get("success", True):
+            await status_msg.delete()
+            await message.answer(f"⚠️ Не удалось найти информацию об IP <code>{target_ip}</code>.", parse_mode="HTML")
+            return
+
+        country_name = data.get("country", "Неизвестно")
+        city = data.get("city", "Неизвестно")
+        region = data.get("region", "Неизвестно")
+        org = data.get("connection", {}).get("isp", "Неизвестно")
+        timezone = data.get("timezone", {}).get("id", "Неизвестно")
+        lat = data.get("latitude")
+        lon = data.get("longitude")
+        flag = data.get("flag", {}).get("emoji", "🏴‍☠️")
+
+        response_text = f"┌ 🎯 <b>Результат поиска</b>\n"
+        response_text += f"├ Запрос: <code>{html.escape(text)}</code>\n"
+        if is_domain:
+            response_text += f"├ IP: <code>{target_ip}</code>\n"
+        response_text += f"├ {flag} Страна: <b>{country_name}</b>\n"
+        response_text += f"├ 🏙 Город: <b>{city}</b>\n"
+        response_text += f"├ 🗺 Регион: {region}\n"
+        response_text += f"├ 🏢 Провайдер: {org}\n"
+        response_text += f"└ ⏰ Часовой пояс: {timezone}"
+
+        g_maps_url = f"https://www.google.com/maps?q={lat},{lon}"
+        y_maps_url = f"https://yandex.ru/maps/?text={lat},{lon}"
+        
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🌍 Google Maps", url=g_maps_url),
+                InlineKeyboardButton(text="🗺 Яндекс Карты", url=y_maps_url)
+            ]
+        ])
+        
+        await status_msg.delete()
+        await message.answer(response_text, parse_mode="HTML", reply_markup=keyboard)
+            
+    except Exception as e:
+        await status_msg.delete()
+        await message.answer(f"⚠️ <b>Ошибка при запросе к API.</b>\nДетали: <code>{html.escape(str(e))}</code>", parse_mode="HTML")
+
+async def main():
+    print("Бот запущен...")
+    await dp.start_polling(bot)
+
+if __name__ == "__main__":
+    keep_alive()
+    asyncio.run(main())
