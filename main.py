@@ -5,6 +5,7 @@ import socket
 import html
 import aiohttp
 import phonenumbers
+import re
 from phonenumbers import geocoder
 from threading import Thread
 from flask import Flask
@@ -12,6 +13,7 @@ from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
+# --- Веб-сервер для UptimeRobot ---
 app = Flask('')
 
 @app.route('/')
@@ -25,6 +27,7 @@ def keep_alive():
     t = Thread(target=run)
     t.start()
 
+# --- Настройки бота ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -54,9 +57,12 @@ async def handle_message(message: types.Message):
     text = message.text.strip()
 
     # --- 1. Поиск по номеру телефона ---
-    if text.startswith('+') and any(char.isdigit() for char in text):
+    # Очищаем ввод от пробелов, скобок и дефисов, оставляем только цифры и плюс
+    clean_phone = re.sub(r'[^\d+]', '', text)
+    
+    if clean_phone.startswith('+') and len(clean_phone) >= 10:
         try:
-            parsed_num = phonenumbers.parse(text, None)
+            parsed_num = phonenumbers.parse(clean_phone, None)
             if phonenumbers.is_valid_number(parsed_num):
                 country = geocoder.description_for_number(parsed_num, 'ru')
                 operator = phonenumbers.carrier.name_for_number(parsed_num, 'ru')
@@ -69,7 +75,7 @@ async def handle_message(message: types.Message):
                 await message.answer(response, parse_mode="HTML")
                 return
             else:
-                await message.answer("❌ Некорректный номер телефона.")
+                await message.answer("❌ Некорректный номер телефона. Проверь цифры.", parse_mode="HTML")
                 return
         except phonenumbers.NumberParseException:
             await message.answer("❌ Не удалось распознать номер. Используй формат <code>+79991234567</code>.", parse_mode="HTML")
@@ -80,7 +86,15 @@ async def handle_message(message: types.Message):
         text = text[7:]
     elif text.startswith("https://"):
         text = text[8:]
-    text = text.split('/')[0]
+    
+    # Убираем пути после слеша (например, vk.com/feed)
+    if '/' in text:
+        text = text.split('/')[0]
+
+    # Защита от пустой строки
+    if not text:
+        await message.answer("❌ Не вижу здесь ни IP, ни домена, ни телефона. Попробуй еще раз.", parse_mode="HTML")
+        return
 
     target_ip = None
     is_domain = False
