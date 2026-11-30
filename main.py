@@ -57,28 +57,32 @@ async def handle_message(message: types.Message):
     text = message.text.strip()
 
     # --- 1. Поиск по номеру телефона ---
-    # Очищаем ввод от пробелов, скобок и дефисов, оставляем только цифры и плюс
     clean_phone = re.sub(r'[^\d+]', '', text)
     
     if clean_phone.startswith('+') and len(clean_phone) >= 10:
         try:
             parsed_num = phonenumbers.parse(clean_phone, None)
-            if phonenumbers.is_valid_number(parsed_num):
-                country = geocoder.description_for_number(parsed_num, 'ru')
+            country = geocoder.description_for_number(parsed_num, 'ru')
+            
+            try:
                 operator = phonenumbers.carrier.name_for_number(parsed_num, 'ru')
-                response = (
-                    f"┌ 📞 <b>Информация о номере</b>\n"
-                    f"├ Номер: <code>{html.escape(text)}</code>\n"
-                    f"├ 🌍 Страна: <b>{country or 'Неизвестно'}</b>\n"
-                    f"└ 📡 Оператор: {operator or 'Неизвестно'}"
-                )
-                await message.answer(response, parse_mode="HTML")
-                return
-            else:
-                await message.answer("❌ Некорректный номер телефона. Проверь цифры.", parse_mode="HTML")
-                return
+            except Exception:
+                operator = "Неизвестно (нет в базе)"
+
+            response = (
+                f"┌ 📞 <b>Информация о номере</b>\n"
+                f"├ Номер: <code>{html.escape(text)}</code>\n"
+                f"├ 🌍 Страна: <b>{country or 'Неизвестно'}</b>\n"
+                f"└ 📡 Оператор: {operator}"
+            )
+            await message.answer(response, parse_mode="HTML")
+            return
+            
         except phonenumbers.NumberParseException:
             await message.answer("❌ Не удалось распознать номер. Используй формат <code>+79991234567</code>.", parse_mode="HTML")
+            return
+        except Exception as e:
+            await message.answer("⚠️ Ошибка при обработке номера. Попробуй другой формат.", parse_mode="HTML")
             return
 
     # --- 2. Поиск по IP / домену ---
@@ -87,11 +91,9 @@ async def handle_message(message: types.Message):
     elif text.startswith("https://"):
         text = text[8:]
     
-    # Убираем пути после слеша (например, vk.com/feed)
     if '/' in text:
         text = text.split('/')[0]
 
-    # Защита от пустой строки
     if not text:
         await message.answer("❌ Не вижу здесь ни IP, ни домена, ни телефона. Попробуй еще раз.", parse_mode="HTML")
         return
@@ -169,33 +171,3 @@ async def main():
 if __name__ == "__main__":
     keep_alive()
     asyncio.run(main())
-if clean_phone.startswith('+') and len(clean_phone) >= 10:
-    try:
-        # Пытаемся распарсить номер
-        parsed_num = phonenumbers.parse(clean_phone, None)
-        
-        # Получаем страну
-        country = geocoder.description_for_number(parsed_num, 'ru')
-        
-        # Получаем оператора с защитой от ошибок (часто ломается на РФ номерах)
-        try:
-            operator = phonenumbers.carrier.name_for_number(parsed_num, 'ru')
-        except Exception:
-            operator = "Неизвестно (нет в базе)"
-
-        response = (
-            f"┌ 📞 <b>Информация о номере</b>\n"
-            f"├ Номер: <code>{html.escape(text)}</code>\n"
-            f"├ 🌍 Страна: <b>{country or 'Неизвестно'}</b>\n"
-            f"└ 📡 Оператор: {operator}"
-        )
-        await message.answer(response, parse_mode="HTML")
-        return
-        
-    except phonenumbers.NumberParseException:
-        await message.answer("❌ Не удалось распознать номер. Используй формат <code>+79991234567</code>.", parse_mode="HTML")
-        return
-    except Exception as e:
-        # Если что-то пошло не так с библиотекой, бот все равно ответит
-        await message.answer(f"⚠️ Ошибка при обработке номера. Попробуй другой формат.", parse_mode="HTML")
-        return
